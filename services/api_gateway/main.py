@@ -26,10 +26,26 @@ HTTP_REQUESTS = metrics_reg.register_counter("http_requests_total", "Total HTTP 
 HTTP_DURATION = metrics_reg.register_histogram("http_request_duration_seconds", "HTTP request latency in seconds")
 DOWNSTREAM_REQUESTS = metrics_reg.register_counter("downstream_requests_total", "Downstream HTTP calls")
 DOWNSTREAM_FAILURES = metrics_reg.register_counter("downstream_failures_total", "Downstream call failures")
+DOWNSTREAM_RETRIES = metrics_reg.register_counter(
+    "downstream_retries_total", "Retried idempotent downstream HTTP calls"
+)
 VALIDATION_ERRORS = metrics_reg.register_counter("request_validation_errors_total", "Rejected invalid requests")
 
-worker_client = ResilientHttpClient("backend-worker", default_timeout_seconds=DOWNSTREAM_TIMEOUT)
-cache_client = ResilientHttpClient("data-cache-store", default_timeout_seconds=DOWNSTREAM_TIMEOUT)
+
+def _record_downstream_retry(target: str, _attempt: int, _delay: float, _status: int) -> None:
+    DOWNSTREAM_RETRIES.inc(labels={"target": target})
+
+
+worker_client = ResilientHttpClient(
+    "backend-worker",
+    default_timeout_seconds=DOWNSTREAM_TIMEOUT,
+    on_retry=_record_downstream_retry,
+)
+cache_client = ResilientHttpClient(
+    "data-cache-store",
+    default_timeout_seconds=DOWNSTREAM_TIMEOUT,
+    on_retry=_record_downstream_retry,
+)
 SERVER_START_TIME = time.monotonic()
 
 
@@ -73,6 +89,10 @@ class GatewayRequestHandler(JsonRequestHandler):
                 "downstream_circuits": {
                     "backend-worker": worker_client.circuit_breaker.get_status(),
                     "data-cache-store": cache_client.circuit_breaker.get_status(),
+                },
+                "downstream_retries_total": {
+                    "backend-worker": worker_client.retries_total,
+                    "data-cache-store": cache_client.retries_total,
                 },
                 "uptime_seconds": round(time.monotonic() - SERVER_START_TIME, 2),
             })

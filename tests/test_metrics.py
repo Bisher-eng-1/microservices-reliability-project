@@ -40,6 +40,12 @@ class TestMicroservicesMetrics(unittest.TestCase):
         for line in body.splitlines():
             self.assertFalse(line.startswith("downstream_requests_total "), f"Unlabeled series emitted: {line}")
 
+    def test_04_gateway_exposes_downstream_retries_metric(self) -> None:
+        with urllib.request.urlopen(f"{self.urls['gateway']}/metrics", timeout=2.0) as resp:
+            body = resp.read().decode("utf-8")
+        self.assertIn("downstream_retries_total", body)
+        self.assertIn("# TYPE downstream_retries_total counter", body)
+
 
 if __name__ == "__main__":
     unittest.main()
